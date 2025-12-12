@@ -1,0 +1,12 @@
+Flask
+Flask-SQLAlchemy
+Flask-Login
+Flask-WTF
+Flask-Migrate
+Flask-CORS
+Flask-Mail
+python-dotenv
+psycopg2-binary
+stripe
+email-validator
+PyJWT
