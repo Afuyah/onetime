@@ -40,7 +40,7 @@ class TimestampMixin:
 class SoftDeleteMixin:
     """Mixin for soft delete functionality"""
 
-    is_active = db.Column(db.Boolean, default=True, nullable=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
     deleted_at = db.Column(db.DateTime, nullable=True)
 
     def soft_delete(self):
@@ -53,14 +53,8 @@ class SoftDeleteMixin:
 
     @classmethod
     def active(cls):
-        return cls.query.filter(cls.is_active == True)
+        return cls.query.filter(cls.is_active.is_(True))
 
-    # Use declared_attr to define indexes dynamically per class
-    @declared_attr
-    def __table_args__(cls):
-        return (
-            Index(f'idx_{cls.__tablename__}_is_active', 'is_active'),
-        )
 
 
 class UserTrackMixin:
@@ -169,7 +163,7 @@ class NotificationType(Enum):
 
 
 # ==================== MODELS ====================
-class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
+class User(UserMixin, SoftDeleteMixin, TimestampMixin,  db.Model):
     __tablename__ = 'users'
     
     id = db.Column(db.Integer, primary_key=True)
@@ -182,11 +176,19 @@ class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
     avatar_url = db.Column(db.String(500))
     is_admin = db.Column(db.Boolean, default=False)
     is_staff = db.Column(db.Boolean, default=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
     last_login = db.Column(db.DateTime)
     email_verified = db.Column(db.Boolean, default=False)
     email_verified_at = db.Column(db.DateTime)
     phone_verified = db.Column(db.Boolean, default=False)
     two_factor_enabled = db.Column(db.Boolean, default=False)
+    
+    # JWT & Security fields
+    reset_token = db.Column(db.String(256), index=True)
+    reset_token_expiry = db.Column(db.DateTime)
+    refresh_token = db.Column(db.String(512), index=True)
+    refresh_token_expiry = db.Column(db.DateTime)
+    jwt_token_version = db.Column(db.Integer, default=1)  # For token invalidation
     
     # Preferences
     newsletter_subscribed = db.Column(db.Boolean, default=True)
@@ -197,6 +199,7 @@ class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
     # Security
     failed_login_attempts = db.Column(db.Integer, default=0)
     locked_until = db.Column(db.DateTime)
+    security_key = db.Column(db.String(100))  # For additional security
     
     # Wallet/Account balance
     account_balance = db.Column(db.Numeric(12, 2), default=0.00)
@@ -206,6 +209,9 @@ class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
     __table_args__ = (
         Index('idx_user_created', 'created_at'),
         Index('idx_user_status', 'email_verified'),
+        Index('idx_user_active', 'is_active'),
+        Index('idx_user_reset_token', 'reset_token'),
+        Index('idx_user_refresh_token', 'refresh_token'),
         CheckConstraint('account_balance >= 0', name='check_account_balance_positive'),
     )
     
@@ -224,6 +230,8 @@ class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
                                   cascade='all, delete-orphan', passive_deletes=True)
     payment_methods = db.relationship('UserPaymentMethod', backref='user', lazy='dynamic',
                                     cascade='all, delete-orphan', passive_deletes=True)
+    wallet_transactions = db.relationship('WalletTransaction', backref='user', lazy='dynamic',
+                                        cascade='all, delete-orphan', passive_deletes=True)
     
     # Validations
     @validates('email')
@@ -238,17 +246,80 @@ class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
             raise ValueError('Invalid phone number')
         return phone
     
+    @validates('currency')
+    def validate_currency(self, key, currency):
+        valid_currencies = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY']
+        if currency and currency.upper() not in valid_currencies:
+            raise ValueError(f'Currency must be one of: {", ".join(valid_currencies)}')
+        return currency.upper() if currency else 'USD'
+    
     def set_password(self, password):
+        """Set password with validation"""
         if len(password) < 8:
             raise ValueError('Password must be at least 8 characters')
+        if len(password) > 128:
+            raise ValueError('Password must be less than 128 characters')
         self.password_hash = generate_password_hash(password)
     
     def check_password(self, password):
+        """Check if password matches hash"""
         return check_password_hash(self.password_hash, password)
     
+    def increment_failed_login(self):
+        """Increment failed login attempts and lock if too many"""
+        self.failed_login_attempts += 1
+        if self.failed_login_attempts >= 5:
+            self.locked_until = datetime.utcnow() + timedelta(minutes=30)
+        return self.failed_login_attempts
+    
+    def reset_failed_logins(self):
+        """Reset failed login attempts"""
+        self.failed_login_attempts = 0
+        self.locked_until = None
+    
+    def is_locked(self):
+        """Check if account is locked"""
+        if self.locked_until and self.locked_until > datetime.utcnow():
+            return True
+        return False
+    
     def get_full_name(self):
+        """Get user's full name"""
         name = f"{self.first_name or ''} {self.last_name or ''}".strip()
         return name or self.username
+    
+    def set_reset_token(self, token, expiry_hours=1):
+        """Set password reset token"""
+        self.reset_token = token
+        self.reset_token_expiry = datetime.utcnow() + timedelta(hours=expiry_hours)
+    
+    def clear_reset_token(self):
+        """Clear password reset token"""
+        self.reset_token = None
+        self.reset_token_expiry = None
+    
+    def set_refresh_token(self, token, expiry_days=30):
+        """Set refresh token for JWT"""
+        self.refresh_token = token
+        self.refresh_token_expiry = datetime.utcnow() + timedelta(days=expiry_days)
+    
+    def clear_refresh_token(self):
+        """Clear refresh token"""
+        self.refresh_token = None
+        self.refresh_token_expiry = None
+    
+    def increment_token_version(self):
+        """Increment token version to invalidate all tokens"""
+        self.jwt_token_version += 1
+    
+    def verify_email(self):
+        """Mark email as verified"""
+        self.email_verified = True
+        self.email_verified_at = datetime.utcnow()
+    
+    def verify_phone(self):
+        """Mark phone as verified"""
+        self.phone_verified = True
     
     @property
     def default_shipping_address(self):
@@ -267,6 +338,7 @@ class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
         ).first()
     
     def get_cart_summary(self):
+        """Get user's cart summary"""
         result = db.session.query(
             func.sum(CartItem.quantity).label('total_items'),
             func.sum(CartItem.quantity * Product.price).label('total_price')
@@ -282,6 +354,7 @@ class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
         }
     
     def has_purchased_product(self, product_id):
+        """Check if user has purchased a product"""
         return self.orders.filter(
             Order.payment_status == PaymentStatus.PAID,
             Order.items.any(OrderItem.product_id == product_id)
@@ -329,6 +402,7 @@ class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
         return transaction
     
     def to_dict(self, include_sensitive=False):
+        """Convert user to dictionary for API responses"""
         data = {
             'id': self.id,
             'email': self.email,
@@ -338,21 +412,41 @@ class User(UserMixin, TimestampMixin, SoftDeleteMixin, db.Model):
             'full_name': self.get_full_name(),
             'avatar_url': self.avatar_url,
             'is_admin': self.is_admin,
+            'is_staff': self.is_staff,
             'is_active': self.is_active,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'last_login': self.last_login.isoformat() if self.last_login else None,
             'account_balance': float(self.account_balance),
-            'loyalty_points': self.loyalty_points
+            'loyalty_points': self.loyalty_points,
+            'language': self.language,
+            'currency': self.currency,
+            'timezone': self.timezone
         }
         
         if include_sensitive:
             data.update({
                 'phone': self.phone,
                 'email_verified': self.email_verified,
+                'email_verified_at': self.email_verified_at.isoformat() if self.email_verified_at else None,
                 'phone_verified': self.phone_verified,
+                'two_factor_enabled': self.two_factor_enabled,
+                'newsletter_subscribed': self.newsletter_subscribed,
             })
         
         return data
+    
+    def get_jwt_claims(self):
+        """Get claims to include in JWT token"""
+        return {
+            'email': self.email,
+            'username': self.username,
+            'is_admin': self.is_admin,
+            'is_staff': self.is_staff,
+            'email_verified': self.email_verified,
+            'token_version': self.jwt_token_version,
+            'currency': self.currency,
+            'language': self.language
+        }
     
     def __repr__(self):
         return f'<User {self.username} ({self.email})>'

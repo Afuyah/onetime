@@ -10,3 +10,5 @@ psycopg2-binary
 stripe
 email-validator
 PyJWT
+Flask-JWT-Extended
+PyJWT

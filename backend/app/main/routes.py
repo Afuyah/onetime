@@ -1,5 +1,6 @@
-from flask import jsonify, request, current_app, render_template_string
+from flask import jsonify, request, current_app, render_template_string, session
 from flask_login import current_user, login_required
+from datetime import datetime
 from . import bp
 from ..models import Product, Category, db
 from ..email.templates import send_contact_email
@@ -9,7 +10,7 @@ import os
 def index():
     """API root endpoint"""
     return jsonify({
-        'message': 'Welcome to OneTime Scalable E-Commerce API',
+        'message': 'Welcome to  Scalable E-Commerce API',
         'version': '1.0.0',
         'status': 'online',
         'endpoints': {

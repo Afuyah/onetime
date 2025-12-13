@@ -1,8 +1,8 @@
 """empty message
 
-Revision ID: 0bc5c2aadffc
+Revision ID: 766ff57cf836
 Revises: 
-Create Date: 2025-12-12 10:00:02.194655
+Create Date: 2025-12-13 12:11:42.189264
 
 """
 from app.models import JSONEncodedDict
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision = '0bc5c2aadffc'
+revision = '766ff57cf836'
 down_revision = None
 branch_labels = None
 depends_on = None
@@ -30,30 +30,42 @@ def upgrade():
     sa.Column('avatar_url', sa.String(length=500), nullable=True),
     sa.Column('is_admin', sa.Boolean(), nullable=True),
     sa.Column('is_staff', sa.Boolean(), nullable=True),
+    sa.Column('is_active', sa.Boolean(), nullable=False),
     sa.Column('last_login', sa.DateTime(), nullable=True),
     sa.Column('email_verified', sa.Boolean(), nullable=True),
     sa.Column('email_verified_at', sa.DateTime(), nullable=True),
     sa.Column('phone_verified', sa.Boolean(), nullable=True),
     sa.Column('two_factor_enabled', sa.Boolean(), nullable=True),
+    sa.Column('reset_token', sa.String(length=256), nullable=True),
+    sa.Column('reset_token_expiry', sa.DateTime(), nullable=True),
+    sa.Column('refresh_token', sa.String(length=512), nullable=True),
+    sa.Column('refresh_token_expiry', sa.DateTime(), nullable=True),
+    sa.Column('jwt_token_version', sa.Integer(), nullable=True),
     sa.Column('newsletter_subscribed', sa.Boolean(), nullable=True),
     sa.Column('language', sa.String(length=10), nullable=True),
     sa.Column('currency', sa.String(length=3), nullable=True),
     sa.Column('timezone', sa.String(length=50), nullable=True),
     sa.Column('failed_login_attempts', sa.Integer(), nullable=True),
     sa.Column('locked_until', sa.DateTime(), nullable=True),
+    sa.Column('security_key', sa.String(length=100), nullable=True),
     sa.Column('account_balance', sa.Numeric(precision=12, scale=2), nullable=True),
     sa.Column('loyalty_points', sa.Integer(), nullable=True),
+    sa.Column('deleted_at', sa.DateTime(), nullable=True),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.Column('updated_at', sa.DateTime(), nullable=False),
-    sa.Column('deleted_at', sa.DateTime(), nullable=True),
     sa.CheckConstraint('account_balance >= 0', name='check_account_balance_positive'),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('username')
     )
     with op.batch_alter_table('users', schema=None) as batch_op:
+        batch_op.create_index('idx_user_active', ['is_active'], unique=False)
         batch_op.create_index('idx_user_created', ['created_at'], unique=False)
+        batch_op.create_index('idx_user_refresh_token', ['refresh_token'], unique=False)
+        batch_op.create_index('idx_user_reset_token', ['reset_token'], unique=False)
         batch_op.create_index('idx_user_status', ['email_verified'], unique=False)
         batch_op.create_index(batch_op.f('ix_users_email'), ['email'], unique=True)
+        batch_op.create_index(batch_op.f('ix_users_refresh_token'), ['refresh_token'], unique=False)
+        batch_op.create_index(batch_op.f('ix_users_reset_token'), ['reset_token'], unique=False)
 
     op.create_table('addresses',
     sa.Column('id', sa.Integer(), nullable=False),
@@ -737,9 +749,14 @@ def downgrade():
 
     op.drop_table('addresses')
     with op.batch_alter_table('users', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_users_reset_token'))
+        batch_op.drop_index(batch_op.f('ix_users_refresh_token'))
         batch_op.drop_index(batch_op.f('ix_users_email'))
         batch_op.drop_index('idx_user_status')
+        batch_op.drop_index('idx_user_reset_token')
+        batch_op.drop_index('idx_user_refresh_token')
         batch_op.drop_index('idx_user_created')
+        batch_op.drop_index('idx_user_active')
 
     op.drop_table('users')
     # ### end Alembic commands ###
