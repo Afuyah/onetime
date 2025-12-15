@@ -1,10 +1,9 @@
 from flask import jsonify, request
-from flask_login import login_required, current_user
+from flask_jwt_extended import jwt_required, get_jwt_identity  # Replace Flask-Login imports
 from . import bp
-from ..models import Product, Category,  Wishlist
+from ..models import Product, Category, Wishlist, User  # Add User import
 from app import db
 from sqlalchemy import or_
-import math
 
 @bp.route('/', methods=['GET'])
 def get_products():
@@ -60,11 +59,20 @@ def get_products():
     pagination = query.paginate(page=page, per_page=per_page, error_out=False)
     products = pagination.items
     
-    # Check wishlist status for logged-in users
+    # Check wishlist status for JWT authenticated users
     wishlist_items = []
-    if current_user.is_authenticated:
-        wishlist_items = Wishlist.query.filter_by(user_id=current_user.id).all()
-        wishlist_product_ids = [item.product_id for item in wishlist_items]
+    try:
+        # Try to get user from JWT token
+        current_user_id = get_jwt_identity()
+        if current_user_id:
+            user = User.query.get(current_user_id)
+            if user and user.is_active:
+                wishlist_items = Wishlist.query.filter_by(user_id=user.id).all()
+    except:
+        # No valid JWT token or user not found
+        pass
+    
+    wishlist_product_ids = [item.product_id for item in wishlist_items]
     
     products_data = []
     for product in products:
@@ -88,8 +96,8 @@ def get_products():
             'created_at': product.created_at.isoformat()
         }
         
-        # Add wishlist status
-        if current_user.is_authenticated:
+        # Add wishlist status if user is authenticated
+        if wishlist_items:
             product_data['in_wishlist'] = product.id in wishlist_product_ids
         
         products_data.append(product_data)
@@ -114,14 +122,20 @@ def get_product(product_id):
     if not product.is_active:
         return jsonify({'error': 'Product not available'}), 404
     
-    # Check wishlist status
+    # Check wishlist status using JWT
     in_wishlist = False
-    if current_user.is_authenticated:
-        wishlist_item = Wishlist.query.filter_by(
-            user_id=current_user.id,
-            product_id=product.id
-        ).first()
-        in_wishlist = wishlist_item is not None
+    try:
+        current_user_id = get_jwt_identity()
+        if current_user_id:
+            user = User.query.get(current_user_id)
+            if user and user.is_active:
+                wishlist_item = Wishlist.query.filter_by(
+                    user_id=user.id,
+                    product_id=product.id
+                ).first()
+                in_wishlist = wishlist_item is not None
+    except:
+        pass
     
     product_data = {
         'id': product.id,
@@ -216,14 +230,23 @@ def get_featured_products():
     return jsonify({'products': products_data}), 200
 
 @bp.route('/<int:product_id>/wishlist', methods=['POST'])
-@login_required
+@jwt_required()  # Change from @login_required
 def toggle_wishlist(product_id):
     """Add/remove product from wishlist"""
+    current_user_id = get_jwt_identity()  # Get user ID from JWT
+    user = User.query.get(current_user_id)
+    
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    
+    if not user.is_active:
+        return jsonify({'error': 'Account is deactivated'}), 403
+    
     product = Product.query.get_or_404(product_id)
     
     # Check if already in wishlist
     wishlist_item = Wishlist.query.filter_by(
-        user_id=current_user.id,
+        user_id=user.id,  # Use user.id instead of current_user.id
         product_id=product.id
     ).first()
     
@@ -234,7 +257,7 @@ def toggle_wishlist(product_id):
     else:
         # Add to wishlist
         wishlist_item = Wishlist(
-            user_id=current_user.id,
+            user_id=user.id,  # Use user.id
             product_id=product.id
         )
         db.session.add(wishlist_item)
@@ -248,10 +271,19 @@ def toggle_wishlist(product_id):
     }), 200
 
 @bp.route('/wishlist', methods=['GET'])
-@login_required
+@jwt_required()  
 def get_wishlist():
     """Get user's wishlist"""
-    wishlist_items = Wishlist.query.filter_by(user_id=current_user.id).all()
+    current_user_id = get_jwt_identity()  # Get user ID from JWT
+    user = User.query.get(current_user_id)
+    
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    
+    if not user.is_active:
+        return jsonify({'error': 'Account is deactivated'}), 403
+    
+    wishlist_items = Wishlist.query.filter_by(user_id=user.id).all()  # Use user.id
     
     products_data = []
     for item in wishlist_items:

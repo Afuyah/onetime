@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api from '../services/api';
 import { useCart } from '../context/CartContext';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
 import { FaStar, FaHeart, FaShippingFast, FaShieldAlt, FaArrowLeft } from 'react-icons/fa';
 import ProductGrid from '../components/products/ProductGrid';
 import toast from 'react-hot-toast';
